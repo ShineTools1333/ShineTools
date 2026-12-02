@@ -1,8 +1,7 @@
 // =================================================================================================
 // ShineTools_Main.jsx
-// Production Release: 2026-06-19
-// Version: v1.2
-// Build: STABLE_RELEASE_V1_2_2026-06-19
+// Version: v1.3
+// Updated project folders and After Effects bins
 //
 // Release summary:
 // - Uses the production-tested batched accordion behavior that prevents repeated sibling relayouts.
@@ -55,8 +54,6 @@ ST.CONST = ST.CONST || {
     // Common folder names
     FOLDER_01_MAIN: "01_MAIN",
     FOLDER_04_IMAGES: "04_IMAGES",
-    FOLDER_04_PHOTOS: "04_PHOTOS",
-    FOLDER_07_PRECOMPS: "07_PRECOMPS",
     // Common color arrays (used for solids / ScriptUI pens/brushes)
     COLORS: {
         WHITE_RGB: [1, 1, 1],
@@ -64,6 +61,11 @@ ST.CONST = ST.CONST || {
         SHINE_YELLOW_RGBA: [1.0, 0.82, 0.2, 1]
     }
 };
+
+// Refresh these names when the panel reloads in an existing scripting session.
+ST.CONST.FOLDER_05_SHINE_ELEMENTS = "05_SHINE ELEMENTS";
+ST.CONST.FOLDER_06_PRECOMPS = "06_PRECOMPS";
+ST.CONST.FOLDER_07_REF = "07_REF";
 
 // Backwards-compatible aliases (existing code continues to use ST_LABELS / ST_CONST)
 var ST_LABELS = ST.TEXT;
@@ -76,7 +78,7 @@ var ST_CONST  = ST.CONST;
 // Panel title: ShineTools_vX.Y
 // Other UI: vX.Y
 
-var SHINE_VERSION      = "1.2";
+var SHINE_VERSION      = "1.3";
 var SHINETOOLS_VERSION = "v" + SHINE_VERSION;
 
 function _stCleanWorkspaceName(value) {
@@ -994,7 +996,14 @@ function _withUndoGroup(name, fn) {
         return handler;
     };
 
-    // Cache (AE 2025 safe-pass): avoid repeated disk/path checks during UI build
+    function _stAfterEffectsYear() {
+        var major = parseInt(app.version, 10);
+        if (major >= 22) return 2000 + major;
+        if (major >= 17) return 2003 + major;
+        return null;
+    }
+
+    // Avoid repeated disk checks during UI build.
     var __ST_CACHE = {
         panelsFolder: null,
         panelsFolderChecked: false,
@@ -1009,18 +1018,29 @@ function _withUndoGroup(name, fn) {
         __ST_CACHE.panelsFolderChecked = true;
         __ST_CACHE.panelsFolder = null;
 
-        // Fast path: the panel is running from its own file on disk
+        // The loader can run from ScriptUI Panels while this file lives in Application Support.
         try {
-            var sf = File($.fileName);
-            if (sf && sf.exists) { __ST_CACHE.panelsFolder = sf.parent; return __ST_CACHE.panelsFolder; }
+            var source = new File($.global.__ST_LOADER_FILE__ || $.fileName);
+            if (source.exists && source.parent.name === "ScriptUI Panels") {
+                __ST_CACHE.panelsFolder = source.parent;
+                return __ST_CACHE.panelsFolder;
+            }
         } catch (e) {}
 
-        // Fallback: derive Scripts/ScriptUI Panels from the running AE install path
-        // (Much faster than scanning /Applications and generally works reliably.)
         try {
-            if (app && app.path) {
-                var scriptsPanels = new Folder(app.path.fsName + "/Scripts/ScriptUI Panels");
-                if (scriptsPanels.exists) { __ST_CACHE.panelsFolder = scriptsPanels; return __ST_CACHE.panelsFolder; }
+            var appFolder = app.path;
+            var year = _stAfterEffectsYear();
+            var roots = [appFolder, appFolder && appFolder.parent];
+            if (year) roots.push(new Folder("/Applications/Adobe After Effects " + year));
+            for (var i = 0; i < roots.length; i++) {
+                var root = roots[i];
+                if (!root) continue;
+                var panels = new Folder(root.fsName + "/Scripts/ScriptUI Panels");
+                if (!panels.exists) panels = new Folder(root.fsName + "/Support Files/Scripts/ScriptUI Panels");
+                if (panels.exists) {
+                    __ST_CACHE.panelsFolder = panels;
+                    return panels;
+                }
             }
         } catch (e2) {}
 
@@ -1102,15 +1122,6 @@ function _withUndoGroup(name, fn) {
                 if (f5) { __ST_CACHE.logoFile = f5; return __ST_CACHE.logoFile; }
             }
         } catch (e1) {}
-
-        // 3) Hard fallback: known macOS install path
-        try {
-            var hard1 = tryIconsFolder("/Applications/Adobe After Effects 2025/Scripts/ScriptUI Panels/ShineTools/logo");
-            if (hard1) { __ST_CACHE.logoFile = hard1; return __ST_CACHE.logoFile; }
-
-            var hard2 = tryIconsFolder("/Applications/Adobe After Effects 2025/Scripts/ScriptUI Panels/ShineTools_logo");
-            if (hard2) { __ST_CACHE.logoFile = hard2; return __ST_CACHE.logoFile; }
-        } catch (e2) {}
 
         return __ST_CACHE.logoFile; // null if missing
     }
@@ -1284,24 +1295,6 @@ function _stPlaceLayerAtCTI(layer, comp) {
         // If user entered nothing, fall back to _2 to keep behavior predictable.
         if (!suffix) suffix = "_2";
 
-        function _findOrCreateRootFolder(folderName) {
-            try {
-                // Find existing root-level folder first
-                for (var i = 1; i <= app.project.numItems; i++) {
-                    var it = app.project.item(i);
-                    if (it && (it instanceof FolderItem) && String(it.name) === String(folderName)) {
-                        // Ensure it's root-level (or treat any match as acceptable)
-                        return it;
-                    }
-                }
-            } catch (e) {}
-            try {
-                var f = app.project.items.addFolder(String(folderName));
-                return f;
-            } catch (e2) {}
-            return null;
-        }
-
         function _compNameExistsInFolder(folder, name) {
             try {
                 for (var i = 1; i <= app.project.numItems; i++) {
@@ -1330,8 +1323,8 @@ function _stPlaceLayerAtCTI(layer, comp) {
         app.beginUndoGroup("ShineTools - COPY UNIQUE COMP");
 
         try {
-            var precompsFolder = _findOrCreateRootFolder(ST_CONST.FOLDER_07_PRECOMPS);
-            if (!precompsFolder) { alert("Could not create/find 07_PRECOMPS folder in the Project panel."); return; }
+            var precompsFolder = _stGetOrCreatePrecompsFolderRoot();
+            if (!precompsFolder) { alert("Could not create/find " + ST_CONST.FOLDER_06_PRECOMPS + " in the Project panel."); return; }
 
             var dupMap = {};
 
@@ -1926,7 +1919,7 @@ function syncNamesForPrecompLayer(precompLayer) {
 
             var pc = parentComp.layers.precompose(idx, initialName, true);
 
-            // Route the newly-created precomp comp into 07_PRECOMPS
+            // Route the newly-created precomp comp into 06_PRECOMPS
             try { var _pf = _stGetOrCreatePrecompsFolderRoot(); if (_pf && pc) pc.parentFolder = _pf; } catch (ePF) {}
 
             // Tag the precomp comp so ORGANIZE BIN can route it later if needed
@@ -2570,22 +2563,14 @@ try {
     }
 } catch (eStartup) {}
 
-// Fast-path: explicit macOS AE 2025 install folder (most common)
+// Prefer the running AE version's ScriptUI Panels before searching other installations.
 try {
-    var ae2025 = Folder("/Applications/Adobe After Effects 2025");
-    if (ae2025 && ae2025.exists) {
-        var st2025 = Folder(ae2025.fsName + "/Scripts/ScriptUI Panels/ShineTools");
-        if (st2025 && st2025.exists) {
-            var pf2025 = Folder(st2025.fsName + "/" + ANIM_BUNDLED_SUBFOLDER);
-            if (pf2025 && pf2025.exists) return pf2025;
-        }
-        var st2025b = Folder(ae2025.fsName + "/Support Files/Scripts/ScriptUI Panels/ShineTools");
-        if (st2025b && st2025b.exists) {
-            var pf2025b = Folder(st2025b.fsName + "/" + ANIM_BUNDLED_SUBFOLDER);
-            if (pf2025b && pf2025b.exists) return pf2025b;
-        }
+    var panels = findScriptUIPanelsFolderByScript();
+    if (panels) {
+        var installedPresets = new Folder(panels.fsName + "/ShineTools/" + ANIM_BUNDLED_SUBFOLDER);
+        if (installedPresets.exists) return installedPresets;
     }
-} catch (e2025) {}
+} catch (ePanels) {}
 
 // Enumerate /Applications for "Adobe After Effects *" folders (handles other versions)
 try {
@@ -4050,10 +4035,10 @@ function _getLibraryElementsStartFolder() {
 
 function _getUserPresetsStartFolder() {
     try {
-        // macOS: ~/Documents/Adobe/After Effects 2025/User Presets
         var docs = Folder.myDocuments;
-        if (docs && docs.exists) {
-            var f = new Folder(docs.fsName + "/Adobe/After Effects 2025/User Presets");
+        var year = _stAfterEffectsYear();
+        if (year && docs && docs.exists) {
+            var f = new Folder(docs.fsName + "/Adobe/After Effects " + year + "/User Presets");
             if (f.exists) return f;
         }
     } catch (e) {}
@@ -4335,35 +4320,43 @@ function favOpenDialogFromDefaultFolder() {
         return primary;
     }
     // ============================================================
-    // PRECOMPS FOLDER (ROOT) – canonical helper
-    //  - Used to route newly-created precomps into 07_PRECOMPS
-    //  - Does NOT move existing comps when ORGANIZE BIN is pressed
+    // PRECOMPS FOLDER (ROOT)
     // ============================================================
-    function _stGetOrCreatePrecompsFolderRoot(){
-        if (!app.project) return null;
-        var proj = app.project;
-        var root = proj.rootFolder;
+    function _stBinName(name) {
+        return String(name || "").replace(/^\s+|[\s.]+$/g, "").toLowerCase();
+    }
 
-        function _isFolder(it){ return (it && (it instanceof FolderItem)); }
-        function _normName(nm){
-            return String(nm || "")
-                .replace(/^[\s]+/g, "")
-                .replace(/[\s\.]+$/g, "")
-                .toLowerCase();
+    function _stFindChildBin(parent, name) {
+        var key = _stBinName(name);
+        for (var i = 1; i <= parent.numItems; i++) {
+            var child = parent.item(i);
+            if (child instanceof FolderItem && _stBinName(child.name) === key) return child;
         }
+        return null;
+    }
 
-        var target = "07_precomps";
-        for (var i = 1; i <= proj.numItems; i++){
-            var it = proj.item(i);
-            if (_isFolder(it) && it.parentFolder === root){
-                if (_normName(it.name) === target) return it;
+    function _stEnsureChildBin(proj, parent, name) {
+        var folder = _stFindChildBin(parent, name);
+        if (!folder) {
+            folder = proj.items.addFolder(name);
+            folder.parentFolder = parent;
+        } else if (folder.name !== name) {
+            folder.name = name;
+        }
+        return folder;
+    }
+
+    function _stGetOrCreatePrecompsFolderRoot() {
+        try {
+            var proj = app.project;
+            if (!proj) return null;
+            var root = proj.rootFolder;
+            if (!_stFindChildBin(root, ST_CONST.FOLDER_06_PRECOMPS)) {
+                var legacy = _stFindChildBin(root, "07_PRECOMPS");
+                if (legacy) legacy.name = ST_CONST.FOLDER_06_PRECOMPS;
             }
-        }
-        try{
-            var f = proj.items.addFolder(ST_CONST.FOLDER_07_PRECOMPS);
-            f.parentFolder = root;
-            return f;
-        }catch(e){ return null; }
+            return _stEnsureChildBin(proj, root, ST_CONST.FOLDER_06_PRECOMPS);
+        } catch (e) { return null; }
     }
 
     function _stPlaceLayerSourceInSolidsFolder(layer){
@@ -5690,7 +5683,7 @@ function extendRecursive(parentComp, parentTargetEndAbs, layer, opts, depth, see
                 }
                 if (!precomp || !(precomp instanceof CompItem)) continue;
 
-                // Route the newly-created precomp comp into 07_PRECOMPS
+                // Route the newly-created precomp comp into 06_PRECOMPS
                 try { var _pf2 = _stGetOrCreatePrecompsFolderRoot(); if (_pf2) precomp.parentFolder = _pf2; } catch (ePF2) {}
 
                 try { if (precomp) precomp.comment = TAG_PRECOMP_COMP; } catch (eTag2) {}
@@ -6349,191 +6342,69 @@ function saveCurrentFrameJPGStill() {
             }catch(e){ return false; }
         }
 
-function findOrCreateRootFolder(name) {
-    // Prefer the first folder with this name under root
-    for (var i = 1; i <= proj.numItems; i++) {
-        var it = proj.item(i);
-        if (isFolder(it) && it.name === name && it.parentFolder === root) return it;
-    }
-    var f = proj.items.addFolder(name);
-    f.parentFolder = root;
-    return f;
-}
-
-function _stFindRootFolderExact(name) {
-    for (var i = 1; i <= proj.numItems; i++) {
-        var it = proj.item(i);
-        if (isFolder(it) && it.parentFolder === root && it.name === name) return it;
-    }
-    return null;
-}
-
-function _stFindFirstRootFolderStartingWith(prefix) {
-    var p = String(prefix || "");
-    for (var i = 1; i <= proj.numItems; i++) {
-        var it = proj.item(i);
-        if (isFolder(it) && it.parentFolder === root) {
-            var n = String(it.name || "");
-            if (n.indexOf(p) === 0) return it;
-        }
-    }
-    return null;
-}
-
-function _stGetPrimary01Folder() {
-    // Preferred "primary" sequence folder. If you rename it later, keep the "01_" prefix.
-    var f = _stFindRootFolderExact(ST_CONST.FOLDER_01_MAIN);
-    if (f) return f;
-    f = _stFindRootFolderExact("01_SEQ");
-    if (f) return f;
-    // Fall back to ANY root folder starting with "01_"
-    f = _stFindFirstRootFolderStartingWith("01_");
-    if (f) return f;
-    // If none exist, create the new default
-    return findOrCreateRootFolder(ST_CONST.FOLDER_01_MAIN);
-}
-
-function listRootFoldersByName(name) {
-            var out = [];
-            for (var i = 1; i <= proj.numItems; i++) {
-                var it = proj.item(i);
-                var target = String(name).toLowerCase();
-                if (isFolder(it) && String(it.name).toLowerCase() === target && it.parentFolder === root) out.push(it);
+        function mergeBinContents(source, destination) {
+            for (var i = source.numItems; i >= 1; i--) {
+                var child = source.item(i);
+                var matching = isFolder(child) ? _stFindChildBin(destination, child.name) : null;
+                if (matching && matching !== source) {
+                    mergeBinContents(child, matching);
+                } else {
+                    child.parentFolder = destination;
+                }
             }
-            return out;
+            if (source.numItems === 0) source.remove();
         }
 
-        function moveAllItems(fromFolder, toFolder) {
-            if (!fromFolder || !toFolder || fromFolder === toFolder) return;
-            // Move items out; index shifts, so loop backwards
-            for (var j = fromFolder.numItems; j >= 1; j--) {
-                try {
-                    var child = fromFolder.item(j);
-                    if (child) child.parentFolder = toFolder;
-                } catch (e) {}
-            }
-        }
-
-        function removeFolderIfEmpty(folder) {
-            try {
-                if (!folder || !isFolder(folder)) return false;
-                if (folder.numItems !== 0) return false;
-                // Don't delete root
-                if (folder === root) return false;
-                folder.remove();
-                return true;
-            } catch (e) { return false; }
-        }
-
-        function deleteEmptyFoldersUnderRoot() {
-            // Iterate until no more deletions (because deletions can expose empties)
-            var changed = true;
-            var guard = 0;
-            while (changed && guard < 50) {
-                changed = false;
-                guard++;
-                for (var i = proj.numItems; i >= 1; i--) {
-                    var it = proj.item(i);
-                    if (isFolder(it) && it.numItems === 0) {
-                        try {
-                            // Keep the standard bin structure folders even if empty
-                            var nm = String(it.name || "").toLowerCase();
-                            var protectedNames = {
-                                "01_seq":1, "02_video":1, "02_footage":1, "03_audio":1, "04_images":1, "04_photos":1,
-                                "05_graphics":1, "05_vectors":1, "06_elements":1, "06_shine elements":1, "07_precomps":1, "08_ref":1,
-                                "solids":1,
-                                // standard subfolders (keep even if empty)
-                                "versions":1, ".:06":1, ".:15":1, ".:30":1, ".:60":1,
-                                "color":1, "music":1, "vo":1, "disclaimer":1, "text":1,
-                                "old projects":1, "fades":1
-                            };
-                            if (protectedNames[nm]) continue;
-                            it.remove();
-                            changed = true;
-                        } catch (e) {}
+        function migrateBins(parent, names, destination) {
+            for (var i = parent.numItems; i >= 1; i--) {
+                var child = parent.item(i);
+                if (!isFolder(child) || child === destination) continue;
+                var key = _stBinName(child.name);
+                for (var j = 0; j < names.length; j++) {
+                    if (key === _stBinName(names[j])) {
+                        mergeBinContents(child, destination);
+                        break;
                     }
                 }
             }
         }
 
-        // ------------------------------------------------------------
-        // Target folders (created if missing)
-        //  - Matches Shine Creative structure (see reference screenshot)
-        //  - NOTE: We keep a SINGLE consolidated SOLIDS folder via
-        //    _stGetOrCreateCanonicalSolidsFolderRoot() (do not change).
-        // ------------------------------------------------------------
-        var fSEQ      = _stGetPrimary01Folder();
-        var fFootage  = findOrCreateRootFolder("02_FOOTAGE");
-        var fAudio    = findOrCreateRootFolder("03_AUDIO");
-        // Canonical Images folder: 04_IMAGES (migrate/rename from older 04_PHOTOS)
-        var fImages  = _stFindRootFolderExact(ST_CONST.FOLDER_04_IMAGES);
-        if (!fImages) {
-            var _oldPhotos = _stFindRootFolderExact(ST_CONST.FOLDER_04_PHOTOS);
-            if (_oldPhotos) {
-                try { _oldPhotos.name = ST_CONST.FOLDER_04_IMAGES; } catch(e) {}
-                fImages = _oldPhotos;
-            } else {
-                fImages = findOrCreateRootFolder(ST_CONST.FOLDER_04_IMAGES);
+        function isInsideBin(item, folder) {
+            if (!folder) return false;
+            for (var parent = item.parentFolder; parent && parent !== root; parent = parent.parentFolder) {
+                if (parent === folder) return true;
             }
-        }
-        var fVectors  = findOrCreateRootFolder("05_VECTORS");
-        var fShineElements = findOrCreateRootFolder("06_SHINE ELEMENTS");
-        var fPrecomps = findOrCreateRootFolder(ST_CONST.FOLDER_07_PRECOMPS);
-        var fRef      = findOrCreateRootFolder("08_REF");
-
-        // SOLIDS folder: create/merge case-insensitively (e.g., "Solids", "SOLIDS.")
-        var fSolids   = _stGetOrCreateCanonicalSolidsFolderRoot();
-
-        // ------------------------------------------------------------
-        // MIGRATION: If older bin names exist, merge contents into the
-        // new canonical folders and remove the old folders if empty.
-        // (Keeps existing project items safe and prevents duplicates.)
-        // ------------------------------------------------------------
-        function _migrateRootFolderName(oldName, newFolder){
-            try{
-                if (!newFolder) return;
-                var olds = listRootFoldersByName(oldName);
-                for (var i = 0; i < olds.length; i++){
-                    try{
-                        if (olds[i] && olds[i] !== newFolder){
-                            moveAllItems(olds[i], newFolder);
-                            removeFolderIfEmpty(olds[i]);
-                        }
-                    }catch(e){}
-                }
-            }catch(e){}
+            return false;
         }
 
-        _migrateRootFolderName("02_VIDEO",   fFootage);
-        _migrateRootFolderName(ST_CONST.FOLDER_04_PHOTOS,  fImages);
-        _migrateRootFolderName("05_GRAPHICS",fVectors);
-        _migrateRootFolderName("06_ELEMENTS",fShineElements);
+        var fSEQ = _stEnsureChildBin(proj, root, ST_CONST.FOLDER_01_MAIN);
+        var fFootage = _stEnsureChildBin(proj, root, "02_FOOTAGE");
+        var fAudio = _stEnsureChildBin(proj, root, "03_AUDIO");
+        var fImages = _stEnsureChildBin(proj, root, ST_CONST.FOLDER_04_IMAGES);
+        var fShineElements = _stEnsureChildBin(proj, root, ST_CONST.FOLDER_05_SHINE_ELEMENTS);
+        var fPrecomps = _stGetOrCreatePrecompsFolderRoot();
+        var fRef = _stEnsureChildBin(proj, root, ST_CONST.FOLDER_07_REF);
+        var fSolids = _stGetOrCreateCanonicalSolidsFolderRoot();
 
-        // ------------------------------------------------------------
-        // Ensure standard subfolder structure (do not move existing comps)
-        // ------------------------------------------------------------
-        function findOrCreateSubFolder(parent, name){
-            if (!parent || !(parent instanceof FolderItem)) return null;
+        migrateBins(root, ["01_SEQ"], fSEQ);
+        migrateBins(root, ["02_VIDEO"], fFootage);
+        migrateBins(root, ["06_ELEMENTS", "06_SHINE ELEMENTS"], fShineElements);
+        migrateBins(root, ["07_PRECOMPS"], fPrecomps);
+        migrateBins(root, ["08_REF", "08_REFERENCE", "07_REFERENCE"], fRef);
 
-            var target = String(name || "");
-            var targetKey = target.toLowerCase();
+        var fColor = _stEnsureChildBin(proj, fFootage, "Color");
+        var fGraphics = _stEnsureChildBin(proj, fImages, "Graphics");
+        var fPhotos = _stEnsureChildBin(proj, fImages, "Photos");
+        var fScreenshots = _stEnsureChildBin(proj, fImages, "Screenshots");
+        var fSupers = _stEnsureChildBin(proj, fPrecomps, "Supers");
+        _stEnsureChildBin(proj, fRef, "Old Projects");
 
-            for (var i = 1; i <= parent.numItems; i++){
-                var it = parent.item(i);
-                if (it && (it instanceof FolderItem)){
-                    var nm = String(it.name || "");
-                    if (nm === target) return it;
-                    if (nm.toLowerCase() === targetKey) return it;
-                    if (nm.replace(/^\s+|\s+$/g, "").toLowerCase() === targetKey) return it;
-                }
-            }
+        migrateBins(root, ["05_GRAPHICS", "05_VECTORS"], fGraphics);
+        migrateBins(root, ["04_PHOTOS"], fPhotos);
+        migrateBins(fAudio, ["Music", "VO"], fAudio);
+        migrateBins(fPrecomps, ["TEXT"], fSupers);
+        migrateBins(fSolids, ["FADES"], fSolids);
 
-            try{
-                var f = proj.items.addFolder(target);
-                f.parentFolder = parent;
-                return f;
-            }catch(e){ return null; }
-        }
         // Versions bucket helper: prevents duplicates like ".:06" vs ":06" (and odd bullet/dot variants)
         function findOrCreateVersionsBucket(parent, code){
             if (!parent || !(parent instanceof FolderItem)) return null;
@@ -6577,40 +6448,13 @@ function listRootFoldersByName(name) {
             }catch(e){ return null; }
         }
 
-        // 01_SEQ > Versions > :06 / :15 / :30 / :60 (reuses existing variants like ".:06")
-        var fVersions = findOrCreateSubFolder(fSEQ, "Versions");
-        if (fVersions){
-            findOrCreateVersionsBucket(fVersions, "06");
-            findOrCreateVersionsBucket(fVersions, "15");
-            findOrCreateVersionsBucket(fVersions, "30");
-            findOrCreateVersionsBucket(fVersions, "60");
-        }
+        // Match the version buckets in the bundled After Effects project.
+        var fVersions = _stEnsureChildBin(proj, fSEQ, "Versions");
+        findOrCreateVersionsBucket(fVersions, "06");
+        findOrCreateVersionsBucket(fVersions, "15");
+        findOrCreateVersionsBucket(fVersions, "30");
+        findOrCreateVersionsBucket(fVersions, "60");
 
-        // 02_FOOTAGE subfolders
-        findOrCreateSubFolder(fFootage, "Color");
-
-        // 03_AUDIO subfolders
-        findOrCreateSubFolder(fAudio, "Music");
-        findOrCreateSubFolder(fAudio, "VO");
-
-        // 07_PRECOMPS subfolders
-findOrCreateSubFolder(fPrecomps, "TEXT");
-
-        // 08_REF subfolders
-        findOrCreateSubFolder(fRef, "Old Projects");
-
-        // Solids subfolders
-        if (fSolids) findOrCreateSubFolder(fSolids, "FADES");
-
-        // ------------------------------------------------------------
-        // ------------------------------------------------------------
-        // TEST CLEANUP (DISABLED): Previously removed root-level SOLIDS folders and contents.
-        // This was only for early warning-probe testing and MUST NOT run on user projects.
-        // We now only delete ShineTools-created test solids by name prefix elsewhere.
-        // ------------------------------------------------------------
-// ------------------------------------------------------------
-        // Classification
-        // ------------------------------------------------------------
         var audioExts = {
             ".wav":1, ".wave":1, ".aif":1, ".aiff":1, ".mp3":1, ".m4a":1, ".ogg":1, ".flac":1
         };
@@ -6622,24 +6466,21 @@ findOrCreateSubFolder(fPrecomps, "TEXT");
         var vectorExts = {
             ".ai":1, ".eps":1, ".svg":1, ".pdf":1
         };
-        var footageExts = {
-            ".mov":1, ".mp4":1, ".m4v":1, ".avi":1, ".mxf":1, ".xmf":1, ".mpg":1, ".mpeg":1,
-            ".wmv":1, ".flv":1, ".webm":1, ".m2v":1,
-            ".r3d":1, ".braw":1, ".ari":1, ".dng":1
-        };
-
         function isStillFootage(it) {
             try { return (isFootage(it) && it.mainSource && it.mainSource.isStill); } catch (e) { return false; }
         }
 
-        // ------------------------------------------------------------
-        // Move items (single-pass snapshot to avoid index-shift staging)
-        // ------------------------------------------------------------
-        // NOTE (2026-01-28):
-        // Previously, this only organized ROOT-level items. This meant that
-        // mis-filed items (e.g. a .psd inside FOOTAGE) would not be corrected.
-        // We now scan ALL project items and move them to the appropriate
-        // canonical folder (FOOTAGE / IMAGES / AUDIO / SOLIDS / PRECOMPS).
+        function imageBin(item, ext) {
+            if (isInsideBin(item, fScreenshots) || isInsideBin(item, fGraphics) || isInsideBin(item, fPhotos)) {
+                return item.parentFolder;
+            }
+            var sourcePath = _stGetFootageFilePath(item).replace(/\\/g, "/");
+            if (/\/screenshots\//i.test(sourcePath)) return fScreenshots;
+            if (/\/graphics\//i.test(sourcePath) || vectorExts[ext] || ext === ".psd") return fGraphics;
+            return fPhotos;
+        }
+
+        // Snapshot items so moving them between bins does not affect iteration.
         var moveList = [];
         for (var i = 1; i <= proj.numItems; i++) {
             var it0 = proj.item(i);
@@ -6653,10 +6494,11 @@ findOrCreateSubFolder(fPrecomps, "TEXT");
             if (!it) continue;
 
             try {
+                if (isInsideBin(it, fRef)) continue;
                 if (isComp(it)) {
                     // Do not move any premade comps that live under a VERSIONS folder (at any depth)
                     // This preserves template/versioned comps exactly as authored.
-                    if (_stIsInVersionsFolder(it)) {
+                    if (_stIsInVersionsFolder(it) || isInsideBin(it, fSupers)) {
                         continue;
                     }
 
@@ -6674,7 +6516,7 @@ findOrCreateSubFolder(fPrecomps, "TEXT");
                     } catch (eUnderscore) {}
 
                     // RULE 2 (PRECOMPS):
-                    // Any NON-underscore comp that is sitting in the primary 01_ folder should be moved into 07_PRECOMPS.
+                    // Any NON-underscore comp that is sitting in the primary 01_ folder should be moved into 06_PRECOMPS.
                     // (This fixes cases where precomps end up in 01_SEQ/01_MAIN and never get pulled out.)
                     try {
                         if (fSEQ && fPrecomps && it.parentFolder === fSEQ) {
@@ -6690,7 +6532,7 @@ findOrCreateSubFolder(fPrecomps, "TEXT");
                     // We only route:
                     //   (a) ShineTools-tagged precomp comps, and
                     //   (b) loose ROOT-level comps (parentFolder === root)
-                    // into 07_PRECOMPS.
+                    // into 06_PRECOMPS.
                     try {
                         var _isTaggedPrecomp = (it.comment && String(it.comment) === TAG_PRECOMP_COMP);
                         var _isLooseRootComp = (it.parentFolder === root);
@@ -6707,54 +6549,25 @@ findOrCreateSubFolder(fPrecomps, "TEXT");
                     continue;
                 }
 
-                // PRIORITY RULE:
-                // Any footage sourced from Shine drive roots goes into 06_SHINE ELEMENTS
-                // (e.g. /Volumes/LIBRARY ELEMENTS_1/... or /Volumes/STOCK ELEMENTS/...)
-                if (isFootage(it) && _stIsFromShineElementsDrive(it) && fShineElements) {
+                if (!isFootage(it)) continue;
+
+                if (isInsideBin(it, fColor) || isInsideBin(it, fShineElements)) continue;
+                if (_stIsFromShineElementsDrive(it)) {
                     it.parentFolder = fShineElements;
                     continue;
                 }
 
-                // VECTORS FIRST:
-                // Illustrator/EPS/SVG (often marked as isStill in AE) must go to 05_VECTORS
-                try {
-                    if (isFootage(it)) {
-                        var _extV = getExt(it);
-                        if (_extV && vectorExts[_extV] && fVectors) {
-                            it.parentFolder = fVectors;
-                            continue;
-                        }
-                    }
-                } catch (eVecFirst) {}
-
-                // Stills by AE metadata (covers still sequences, etc.)
-                if (isStillFootage(it)) {
-                    it.parentFolder = fImages;
-                    continue;
-                }
-
-                if (isFootage(it)) {
-                    var ext = getExt(it);
-                    if (ext && audioExts[ext]) {
-                        it.parentFolder = fAudio;
-                    } else if (ext && vectorExts[ext]) {
-                        it.parentFolder = fVectors;
-                    } else if (ext && imageExts[ext]) {
-                        it.parentFolder = fImages;
-                    } else if (ext && footageExts[ext]) {
-                        it.parentFolder = fFootage;
-                    } else {
-                        // Default: treat unknown footage items as FOOTAGE
-                        it.parentFolder = fFootage;
-                    }
+                var ext = getExt(it);
+                if (audioExts[ext]) {
+                    it.parentFolder = fAudio;
+                } else if (vectorExts[ext] || imageExts[ext] || isStillFootage(it)) {
+                    it.parentFolder = imageBin(it, ext);
+                } else {
+                    var footagePath = _stGetFootageFilePath(it).replace(/\\/g, "/");
+                    it.parentFolder = /\/05_COLOR\//i.test(footagePath) ? fColor : fFootage;
                 }
             } catch (eMove) {}
         }
-
-// ------------------------------------------------------------
-        // Clean up: remove any empty folders at root
-        // ------------------------------------------------------------
-        deleteEmptyFoldersUnderRoot();
 
     } catch (e) {
         alert("ORGANIZE BIN error:\n" + e.toString());
@@ -11528,7 +11341,7 @@ _setHelpTipBestEffort(btnInstallUpdate, "Install the downloaded update (only ava
     // -----------------------------------------------
             //
             // Where to install (handled by the PKG payload):
-            //   /Applications/Adobe After Effects 2025/Scripts/ScriptUI Panels
+            //   /Applications/Adobe After Effects <year>/Scripts/ScriptUI Panels
 
             // In-memory state: checking never installs automatically.
             var __UPDATE_STATE = {
@@ -12777,45 +12590,41 @@ line2.alignment = ["fill", "top"];
                     }
 
                     // ---------- Pathing ----------
-                    function __st_getReferenceFolderFromProject() {
+                    function __st_pickMetaFile() {
                         try {
-                            if (!app.project || !app.project.file) return null;
-                            var projFile = app.project.file;   // File
-                            var projFolder = projFile.parent;  // Folder containing .aep
-                            var up1 = projFolder ? projFolder.parent : null;
-                            var up2 = up1 ? up1.parent : null;
-                            if (!up2) return null;
-                            var refFolder = new Folder(up2.fsName + "/08_REFERENCE");
-                            return (refFolder && refFolder.exists) ? refFolder : null;
-                        } catch (e) {}
-                        return null;
-                    }
-
-                    function __st_pickMetaFile(refFolder) {
-                        try {
-                            if (!refFolder || !refFolder.exists) return null;
-                            if (!app.project || !app.project.file) return null;
-
-                            var projName = app.project.file.name.replace(/\.[^\.]+$/, ""); // remove extension
-                            var candidate = new File(refFolder.fsName + "/" + projName + "_ShineTools_ProjectTracker.meta");
-                            if (candidate && candidate.exists) return candidate;
-
-                            // fallback: any *_ShineTools_ProjectTracker.meta (newest modified)
-                            var list = refFolder.getFiles(function (f) {
-                                return (f instanceof File) && (/_ShineTools_ProjectTracker\.meta$/i).test(f.name);
-                            });
-                            if (!list || list.length === 0) return null;
-                            if (list.length === 1) return list[0];
-
-                            var newest = list[0];
-                            for (var i = 1; i < list.length; i++) {
-                                try {
-                                    if (list[i].modified && newest.modified && (list[i].modified.getTime() > newest.modified.getTime())) {
-                                        newest = list[i];
-                                    }
-                                } catch (e2) {}
+                            var projectFile = app.project.file;
+                            var projectFiles = projectFile.parent;
+                            while (projectFiles && !/^01_PROJECT FILES?$/i.test(Folder.decode(projectFiles.name))) {
+                                projectFiles = projectFiles.parent;
                             }
-                            return newest;
+                            if (!projectFiles || !projectFiles.parent) return null;
+
+                            var rootPath = projectFiles.parent.fsName;
+                            var folders = [
+                                new Folder(rootPath + "/08_REFERENCE"),
+                                new Folder(rootPath + "/07_REFERENCE")
+                            ];
+                            var metaName = projectFile.name.replace(/\.[^\.]+$/, "") + "_ShineTools_ProjectTracker.meta";
+                            for (var i = 0; i < folders.length; i++) {
+                                var candidate = new File(folders[i].fsName + "/" + metaName);
+                                if (candidate.exists) return candidate;
+                            }
+
+                            // For renamed projects, prefer metadata in the writer's target folder.
+                            for (var j = 0; j < folders.length; j++) {
+                                if (!folders[j].exists) continue;
+                                var list = folders[j].getFiles(function (f) {
+                                    return f instanceof File && /_ShineTools_ProjectTracker\.meta$/i.test(f.name);
+                                });
+                                if (!list || list.length === 0) continue;
+                                var newest = list[0];
+                                for (var k = 1; k < list.length; k++) {
+                                    if (list[k].modified && (!newest.modified || list[k].modified > newest.modified)) {
+                                        newest = list[k];
+                                    }
+                                }
+                                return newest;
+                            }
                         } catch (e) {}
                         return null;
                     }
@@ -12839,10 +12648,7 @@ line2.alignment = ["fill", "top"];
                         try {
                             if (!app.project || !app.project.file) return "—";
 
-                            var refFolder = __st_getReferenceFolderFromProject();
-                            if (!refFolder) return "—";
-
-                            var metaFile = __st_pickMetaFile(refFolder);
+                            var metaFile = __st_pickMetaFile();
                             if (!metaFile) return "—";
 
                             var raw = __st_readFileText(metaFile);
