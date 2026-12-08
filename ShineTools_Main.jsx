@@ -11926,6 +11926,9 @@ _setHelpTipBestEffort(btnInstallUpdate, "Install the downloaded update (only ava
                 // CHECK FOR UPDATES still refreshes this from version.json.
                 try {
                     var bundled = {
+                        "1.3": [
+                            "Adobe 2027 Compatability"
+                        ],
                         "1.2": [
                             "Added safer confirmation text for added files/presets with a refined circled-X clear icon.",
                             "Kept the stability fix that avoids dropdown item swapping, timers, and sleep-based UI feedback."
